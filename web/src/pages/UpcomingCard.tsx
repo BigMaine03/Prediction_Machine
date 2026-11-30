@@ -3,8 +3,10 @@ import { api } from '../api'
 import { BoutCard } from '../components/BoutCard'
 import { ErrorBox, Loading } from '../components/Status'
 import { useApi } from '../hooks/useApi'
+import { useHealth } from '../hooks/useHealth'
 
 export function UpcomingCard() {
+  const { hosted } = useHealth()
   const events = useApi(() => api.upcomingEvents(), [])
   const [index, setIndex] = useState(0)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -25,9 +27,7 @@ export function UpcomingCard() {
           <p className="eyebrow">Upcoming card</p>
           <h1>{card.data?.event.headline ?? 'Next UFC event'}</h1>
           {card.data && (
-            <p className="muted">
-              {[card.data.event.date, card.data.event.location].filter(Boolean).join(' · ')}
-            </p>
+            <p className="muted">{[card.data.event.date, card.data.event.location].filter(Boolean).join(' · ')}</p>
           )}
         </div>
 
@@ -45,22 +45,30 @@ export function UpcomingCard() {
               </select>
             </label>
           )}
-          <button
-            className="btn btn-secondary"
-            onClick={() => {
-              forceRefresh.current = true
-              setRefreshKey((k) => k + 1)
-            }}
-            disabled={card.loading}
-            title="Re-scrape the card and re-run the models"
-          >
-            Refresh
-          </button>
+          {!hosted && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                forceRefresh.current = true
+                setRefreshKey((k) => k + 1)
+              }}
+              disabled={card.loading}
+              title="Re-scrape the card and re-run the models"
+            >
+              Refresh
+            </button>
+          )}
         </div>
       </section>
 
       {card.loading && (
-        <Loading message="Running the models on every bout. The first load can take up to a minute." />
+        <Loading
+          message={
+            hosted
+              ? 'Loading predictions…'
+              : 'Running the models on every bout. The first load can take up to a minute.'
+          }
+        />
       )}
       {card.error && <ErrorBox message={card.error} onRetry={card.reload} />}
 

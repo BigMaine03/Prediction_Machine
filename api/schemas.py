@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 class Health(BaseModel):
     status: str
-    mode: Literal["live", "demo"]
+    mode: Literal["live", "demo", "hosted"]
     hybrid: bool = False
 
 

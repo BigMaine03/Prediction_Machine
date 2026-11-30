@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .ipynb_checkpoints/
+
+# Local database dumps (never commit: contains all your data)
+*.dump

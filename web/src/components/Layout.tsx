@@ -1,6 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom'
-import { api } from '../api'
-import { useApi } from '../hooks/useApi'
+import { useHealth } from '../hooks/useHealth'
 
 const NAV = [
   { to: '/', label: 'Upcoming Card', end: true },
@@ -10,7 +9,7 @@ const NAV = [
 ]
 
 export function Layout() {
-  const health = useApi(() => api.health(), [])
+  const { health, waking } = useHealth()
 
   return (
     <div className="app">
@@ -28,7 +27,7 @@ export function Layout() {
             ))}
           </nav>
           <div className="topbar-end">
-            {health.data?.mode === 'demo' && (
+            {health?.mode === 'demo' && (
               <span className="tag tag-demo" title="The API is serving sample data (UFC_DEMO_MODE=1)">
                 Demo
               </span>
@@ -36,6 +35,13 @@ export function Layout() {
           </div>
         </div>
       </header>
+      {waking && (
+        <div className="waking" role="status">
+          <span className="spinner" aria-hidden />
+          Waking up the server. Free hosting sleeps when nobody’s visited for a while, so this takes about a
+          minute.
+        </div>
+      )}
       <main className="content">
         <Outlet />
       </main>

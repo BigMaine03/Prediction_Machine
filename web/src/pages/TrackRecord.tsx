@@ -3,6 +3,7 @@ import { api } from '../api'
 import { ErrorBox, Loading } from '../components/Status'
 import { pct } from '../format'
 import { useApi } from '../hooks/useApi'
+import { useHealth } from '../hooks/useHealth'
 import type { Ledger, LedgerPick } from '../types'
 
 /**
@@ -62,6 +63,7 @@ function PickRow({ p }: { p: LedgerPick }) {
 }
 
 export function TrackRecord() {
+  const { hosted } = useHealth()
   const ledger = useApi(() => api.ledger(500), [])
   const [fresh, setFresh] = useState<Ledger | null>(null) // set after "Check for results"
   const [checking, setChecking] = useState(false)
@@ -81,9 +83,13 @@ export function TrackRecord() {
       if (scored > 0) {
         const hits = after.n_correct - (before?.n_correct ?? 0)
         const misses = after.n_picks_scored - (before?.n_picks_scored ?? 0) - hits
-        setCheckMessage(`Scored ${scored} pick${scored === 1 ? '' : 's'}: ${hits} hit${hits === 1 ? '' : 's'}, ${misses} miss${misses === 1 ? '' : 'es'}.`)
+        setCheckMessage(
+          `Scored ${scored} pick${scored === 1 ? '' : 's'}: ${hits} hit${hits === 1 ? '' : 's'}, ${misses} miss${misses === 1 ? '' : 'es'}.`,
+        )
       } else if (after.n_pending > 0) {
-        setCheckMessage(`No new results yet. ${after.n_pending} pick${after.n_pending === 1 ? ' is' : 's are'} still waiting on fights that haven’t happened or haven’t been posted to UFCStats.`)
+        setCheckMessage(
+          `No new results yet. ${after.n_pending} pick${after.n_pending === 1 ? ' is' : 's are'} still waiting on fights that haven’t happened or haven’t been posted to UFCStats.`,
+        )
       } else {
         setCheckMessage('Everything is scored. Nothing pending.')
       }
@@ -101,10 +107,12 @@ export function TrackRecord() {
 
   const s = data.summary
   const highConf = data.picks.filter((p) => p.is_high_conf)
-  const counts = highConf.reduce(
-    (acc, p) => ({ ...acc, [outcomeOf(p)]: acc[outcomeOf(p)] + 1 }),
-    { hit: 0, miss: 0, pending: 0, void: 0 } as Record<Outcome, number>,
-  )
+  const counts = highConf.reduce((acc, p) => ({ ...acc, [outcomeOf(p)]: acc[outcomeOf(p)] + 1 }), {
+    hit: 0,
+    miss: 0,
+    pending: 0,
+    void: 0,
+  } as Record<Outcome, number>)
 
   return (
     <>
@@ -118,18 +126,24 @@ export function TrackRecord() {
           </p>
         </div>
         <div className="controls">
-          <button
-            className="btn btn-secondary"
-            onClick={checkResults}
-            disabled={checking}
-            title="Fetch results of finished cards from UFCStats and score pending picks"
-          >
-            {checking ? 'Checking UFCStats…' : 'Check for results'}
-          </button>
+          {hosted ? (
+            <p className="muted small">Results are checked automatically every day.</p>
+          ) : (
+            <button
+              className="btn btn-secondary"
+              onClick={checkResults}
+              disabled={checking}
+              title="Fetch results of finished cards from UFCStats and score pending picks"
+            >
+              {checking ? 'Checking UFCStats…' : 'Check for results'}
+            </button>
+          )}
         </div>
       </section>
 
-      {checking && <Loading message="Fetching finished cards from UFCStats and scoring picks. This can take a minute." />}
+      {checking && (
+        <Loading message="Fetching finished cards from UFCStats and scoring picks. This can take a minute." />
+      )}
       {checkError && <ErrorBox message={checkError} onRetry={checkResults} />}
       {checkMessage && !checking && <p className="check-message">{checkMessage}</p>}
 

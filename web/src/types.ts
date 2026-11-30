@@ -3,7 +3,7 @@
 
 export interface Health {
   status: string
-  mode: 'live' | 'demo'
+  mode: 'live' | 'demo' | 'hosted'
   hybrid: boolean
 }
 

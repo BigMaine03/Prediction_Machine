@@ -10,8 +10,10 @@ import type {
   MatchupRequest,
 } from './types'
 
-// Empty in development (Vite proxies /api). Set VITE_API_URL when the API lives elsewhere.
-const BASE = import.meta.env.VITE_API_URL ?? ''
+// Empty in development (Vite proxies /api). On the hosted site VITE_API_URL is the
+// API's address; Render may pass just the host name, so add https:// if it's missing.
+const RAW_BASE: string = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '')
+const BASE = RAW_BASE && !/^https?:\/\//.test(RAW_BASE) ? `https://${RAW_BASE}` : RAW_BASE
 
 export class ApiError extends Error {
   status: number

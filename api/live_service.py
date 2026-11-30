@@ -34,6 +34,10 @@ class NotFound(Exception):
     pass
 
 
+class ReadOnly(Exception):
+    """An action the hosted (read-only) server doesn't allow."""
+
+
 def _clean_float(value) -> Optional[float]:
     """numpy / NaN / None -> plain float or None (JSON can't hold NaN)."""
     if value is None:
@@ -333,3 +337,43 @@ class LiveService:
             high_conf_accuracy=_ratio(raw["n_high_correct"], raw["n_high_scored"]),
         )
         return Ledger(summary=summary, picks=picks)
+
+
+class HostedService(LiveService):
+    """Hosted server: serves the cards that jobs/refresh.py stored, instead of
+    scraping UFCStats and running every model on each visit. Head to Head,
+    fighters and the ledger work exactly like LiveService."""
+
+    mode = "hosted"
+
+    def upcoming_events(self) -> List[EventSummary]:
+        with self._connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT list_index, headline, event_date, location, event_url
+                    FROM card_predictions ORDER BY list_index
+                    """
+                )
+                return [
+                    EventSummary(index=r[0], headline=r[1], date=r[2], location=r[3], url=r[4])
+                    for r in cursor.fetchall()
+                ]
+
+    def card_predictions(self, index: int, refresh: bool = False) -> CardPrediction:
+        with self._connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT payload FROM card_predictions WHERE list_index = %s "
+                    "ORDER BY generated_at DESC LIMIT 1",
+                    (index,),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            raise NotFound(
+                "No predictions stored for this card yet. They're added by the daily refresh job."
+            )
+        return CardPrediction(**row[0])
+
+    def update_results(self, limit: int) -> Ledger:
+        raise ReadOnly("Results are checked automatically every day on the hosted site.")

@@ -1,0 +1,39 @@
+# Render Blueprint: creates the API and the website from this repo.
+# Render dashboard -> New -> Blueprint -> pick this repo. See DEPLOY.md.
+services:
+  # FastAPI backend (free plan: sleeps after 15 idle minutes, ~1 minute to wake)
+  - type: web
+    name: prediction-machine-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-api.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.9.25" # same Python line the models were trained on (3.9)
+      - key: UFC_HOSTED
+        value: "1" # serve stored card predictions; no scraping on the server
+      - key: UFC_CORS_ORIGINS
+        value: "*" # public, read-only API
+      - key: UFC_USE_HYBRID
+        value: "0" # set to 1 to use the hybrid model for Head to Head
+      - key: DATABASE_URL
+        sync: false # paste your Neon connection string when Render asks
+
+  # React website (static files: free, always on, no sleep)
+  - type: web
+    name: prediction-machine
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite # let React Router handle /matchup, /fighters/123, ...
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_URL
+        sync: false # paste the API's address, e.g. https://prediction-machine-api.onrender.com

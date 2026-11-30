@@ -1,0 +1,41 @@
+# Daily job: score finished fights and predict the next cards for the hosted site.
+# Runs jobs/refresh.py against the hosted database (DATABASE_URL repository secret).
+# Free on public repositories. Run it by hand: GitHub -> Actions -> Refresh predictions -> Run workflow.
+name: Refresh predictions
+
+on:
+  schedule:
+    - cron: "17 10 * * *" # every day at 10:17 UTC (5:17 AM Detroit), after Saturday cards finish
+  workflow_dispatch:
+    inputs:
+      cards:
+        description: "How many upcoming cards to predict"
+        default: "2"
+
+concurrency:
+  group: refresh # never run two refreshes at once
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9" # same Python line the models were trained on
+          cache: pip
+          cache-dependency-path: requirements-api.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-api.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Refresh predictions and results
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UFC_USE_HYBRID: ${{ vars.UFC_USE_HYBRID || '0' }}
+        run: python jobs/refresh.py --cards "${{ github.event.inputs.cards || '2' }}"

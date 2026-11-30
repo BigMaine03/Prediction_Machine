@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api import config
 from api.demo_service import DemoService
-from api.live_service import LiveService, NotFound
+from api.live_service import HostedService, LiveService, NotFound, ReadOnly
 from api.schemas import (
     BoutPrediction,
     CardPrediction,
@@ -33,18 +33,21 @@ log = logging.getLogger("ufc_api")
 app = FastAPI(title="UFC Prediction Machine API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
+    # UFC_CORS_ORIGINS="*" on the hosted API: it's public, read-only, and uses no cookies.
     allow_origins=config.CORS_ORIGINS,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
-Service = Union[LiveService, DemoService]
+Service = Union[LiveService, HostedService, DemoService]
 
 
 @lru_cache(maxsize=1)
 def get_service() -> Service:
     """One shared service for the whole app (dependency injection: tests can override this)."""
-    return DemoService() if config.DEMO_MODE else LiveService()
+    if config.DEMO_MODE:
+        return DemoService()
+    return HostedService() if config.HOSTED else LiveService()
 
 
 def _call(fn, *args, **kwargs):
@@ -53,6 +56,8 @@ def _call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except NotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except ReadOnly as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except SystemExit as exc:
         # predict_card.py uses SystemExit for "no bouts" style errors; it must not stop the server.
         raise HTTPException(status_code=422, detail=str(exc) or "Prediction stopped early")
@@ -66,6 +71,11 @@ def _call(fn, *args, **kwargs):
 
 # Endpoints are plain `def` (not `async def`) on purpose: model inference and
 # psycopg2 are blocking, so FastAPI runs these in a thread pool.
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return {"name": "UFC Prediction Machine API", "docs": "/docs", "health": "/api/health"}
 
 
 @app.get("/api/health", response_model=Health)
