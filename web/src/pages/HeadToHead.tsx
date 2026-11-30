@@ -43,7 +43,7 @@ export function HeadToHead() {
         <div>
           <p className="eyebrow">Head to head</p>
           <h1>Pick any two fighters</h1>
-          <p className="muted">
+          <p className="lede">
             The model scores the matchup as if it happened today, using each fighter’s full history up to now.
           </p>
         </div>
@@ -51,19 +51,21 @@ export function HeadToHead() {
 
       <form className="matchup-form" onSubmit={predict}>
         <FighterSearch label="Red corner" corner="a" value={a} onChange={(f) => { setA(f); setResult(null) }} />
-        <button type="button" className="btn btn-ghost swap" onClick={swap} aria-label="Swap corners" title="Swap corners">
+        <button type="button" className="btn btn-icon swap" onClick={swap} aria-label="Swap corners" title="Swap corners">
           ⇄
         </button>
         <FighterSearch label="Blue corner" corner="b" value={b} onChange={(f) => { setB(f); setResult(null) }} />
 
         <fieldset className="rounds">
           <legend className="search-label">Rounds</legend>
-          {([3, 5] as const).map((r) => (
-            <label key={r} className={`chip${rounds === r ? ' chip-on' : ''}`}>
-              <input type="radio" name="rounds" value={r} checked={rounds === r} onChange={() => setRounds(r)} />
-              {r}
-            </label>
-          ))}
+          <div className="segmented" role="radiogroup">
+            {([3, 5] as const).map((r) => (
+              <label key={r} className={`segment${rounds === r ? ' segment-on' : ''}`}>
+                <input type="radio" name="rounds" value={r} checked={rounds === r} onChange={() => setRounds(r)} />
+                {r}
+              </label>
+            ))}
+          </div>
         </fieldset>
 
         <button className="btn btn-primary" type="submit" disabled={!canPredict}>

@@ -75,6 +75,27 @@ BOOL_FACT_COLS = (
 )
 
 
+class _Timer:
+    """Prints how long each stage of a prediction took."""
+
+    def __init__(self):
+        import time
+
+        self._time = time.perf_counter
+        self._start = self._last = self._time()
+        self._laps = []
+
+    def lap(self, label):
+        now = self._time()
+        self._laps.append((label, now - self._last))
+        self._last = now
+
+    def report(self):
+        total = self._time() - self._start
+        parts = "  ".join(f"{label} {secs:.1f}s" for label, secs in self._laps)
+        print(f"Timing: {parts}  | total {total:.1f}s")
+
+
 def _norm_url(url):
     if not url:
         return None
@@ -257,6 +278,52 @@ def build_model_row(a_row, b_row, bout, bio_map):
     return rec
 
 
+def restrict_to_relevant_fighters(long_df, dummy_ids):
+    """Speed-up that does not change any prediction.
+
+    Every feature in compute_pre_fight_features is computed per fighter from
+    that fighter's own history, except opponent quality (attach_opponent_asof)
+    and strength of schedule, which read each past opponent's as-of record.
+    Those as-of records depend only on the opponent's own history.
+
+    So the features of the upcoming (dummy) rows depend only on:
+      - the rows of the fighters on the card, and
+      - the rows of every opponent those fighters have faced.
+    Everything else in the database can be dropped before the slow loops.
+    """
+    on_card = set(long_df.loc[long_df["fight_id"].isin(dummy_ids), "fighter_id"].dropna())
+    past_opponents = set(
+        long_df.loc[long_df["fighter_id"].isin(on_card), "opponent_id"].dropna()
+    )
+    keep = on_card | past_opponents
+    return long_df[long_df["fighter_id"].isin(keep)].reset_index(drop=True)
+
+
+# Fight history and model files are loaded once per process and reused.
+# The CLI is a fresh process each run, so it always sees current data; the web
+# API calls clear_caches() after ingesting new results.
+_FACTS_CACHE = {"df": None}
+_ARTIFACT_CACHE = {}
+
+
+def clear_caches():
+    _FACTS_CACHE["df"] = None
+    _ARTIFACT_CACHE.clear()
+
+
+def _cached_facts(connection):
+    if _FACTS_CACHE["df"] is None:
+        _FACTS_CACHE["df"] = load_fighter_fight_facts(connection)
+    return _FACTS_CACHE["df"]
+
+
+def _cached_artifact(name, directory=None):
+    key = (name, directory)
+    if key not in _ARTIFACT_CACHE:
+        _ARTIFACT_CACHE[key] = load_artifact(name, directory=directory) if directory else load_artifact(name)
+    return _ARTIFACT_CACHE[key]
+
+
 def predict_with_artifact(bundle, frame):
     features = bundle["features"]
     x, _ = to_numeric_features(frame, features, cat_maps=bundle.get("cat_maps") or {})
@@ -367,7 +434,9 @@ def print_card(event, rows):
     print()
 
 
-def predict_event(event, connection, hybrid=False):
+def predict_event(event, connection, hybrid=False, fast=True):
+    """fast=True computes features only for the fighters that matter (same results)."""
+    timer = _Timer()
     bouts = event.get("bouts") or []
     if not bouts:
         raise SystemExit("No bouts found on that event page.")
@@ -376,17 +445,23 @@ def predict_event(event, connection, hybrid=False):
     lookup = load_fighter_lookup(connection)
     bio_map = load_bio_map(connection)
     bouts = resolve_bouts(bouts, lookup)
-    long_df = load_fighter_fight_facts(connection)
+    long_df = _cached_facts(connection)
     print(f"  {len(long_df)} historical fighter-fight rows, {len(bouts)} upcoming bouts")
+    timer.lap("load fighters + facts")
     print("Appending dummy fights at event date (not written to DB) ...")
     long_df, dummy_ids = append_dummy_bouts(long_df, bouts, event_date)
+    if fast:
+        n_all = len(long_df)
+        long_df = restrict_to_relevant_fighters(long_df, dummy_ids)
+        print(f"  computing features on {len(long_df)} of {n_all} rows (card fighters + past opponents)")
     featured = compute_pre_fight_features(long_df, verbose=True)
     dummy = featured[featured["fight_id"].isin(dummy_ids)].copy()
+    timer.lap("pre-fight features")
 
     print("Loading saved models ...")
-    slpm_art = load_artifact("slpm")
-    td_art = load_artifact("td")
-    ctrl_art = load_artifact("ctrl")
+    slpm_art = _cached_artifact("slpm")
+    td_art = _cached_artifact("td")
+    ctrl_art = _cached_artifact("ctrl")
     clusterer = None
     if hybrid:
         win_path = os.path.join(HYBRID_DIR, "win.joblib")
@@ -396,11 +471,14 @@ def predict_event(event, connection, hybrid=False):
                 f"Hybrid artifacts missing under {HYBRID_DIR}. "
                 "Run `python Models/train_hybrid.py` first."
             )
-        win_art = load_artifact("win", directory=HYBRID_DIR)
-        clusterer = joblib.load(cluster_path)
+        win_art = _cached_artifact("win", directory=HYBRID_DIR)
+        if ("cluster", cluster_path) not in _ARTIFACT_CACHE:
+            _ARTIFACT_CACHE[("cluster", cluster_path)] = joblib.load(cluster_path)
+        clusterer = _ARTIFACT_CACHE[("cluster", cluster_path)]
         print(f"  hybrid win k={getattr(clusterer, 'n_clusters', '?')}  {clusterer.names}")
     else:
-        win_art = load_artifact("win")
+        win_art = _cached_artifact("win")
+    timer.lap("load models")
 
     page_recs = []
     swap_recs = []
@@ -478,6 +556,8 @@ def predict_event(event, connection, hybrid=False):
             rec["a_style_name"] = clusterer.name_for(a_id)
             rec["b_style_name"] = clusterer.name_for(b_id)
         out.append(rec)
+    timer.lap("run models")
+    timer.report()
     return out
 
 

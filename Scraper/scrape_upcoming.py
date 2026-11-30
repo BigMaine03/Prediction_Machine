@@ -67,7 +67,10 @@ def parse_upcoming_listing(html, listing_url=UPCOMING_URL):
 
 
 def parse_event_page(html, event_url):
-    soup = BeautifulSoup(html, "html.parser")
+    # Same link clean-up as the results scraper: relative -> full http://ufcstats.com URLs.
+    from Scraper.scrape_ufc_stats import absolutize_links, fight_link_from_row
+
+    soup = absolutize_links(BeautifulSoup(html, "html.parser"), event_url)
     headline = _clean(soup.find("span", class_="b-content__title-highlight"))
     date_iso = None
     location = None
@@ -103,7 +106,7 @@ def parse_event_page(html, event_url):
         weight_class = None
         if len(cells) > 6:
             weight_class = _clean(cells[6])
-        fight_url = _norm_url(row.get("data-link"))
+        fight_url = _norm_url(fight_link_from_row(row))
         bouts.append(
             {
                 "fighter_a_name": _clean(name_links[0]),
@@ -144,6 +147,12 @@ async def _fetch_event(event_url=None, index=0):
                 listing_meta = listing[index]
                 event_url = listing_meta["url"]
             await page.goto(event_url, wait_until="networkidle")
+            # Wait past UFCStats' JavaScript browser check (matters for --event-url,
+            # where the listing page wasn't loaded first).
+            try:
+                await page.wait_for_selector("tr.b-fight-details__table-row", timeout=45000)
+            except Exception:
+                print(f"  event page never finished loading: {event_url}")
             event = parse_event_page(await page.content(), event_url)
             if listing_meta:
                 event["headline"] = event["headline"] or listing_meta.get("headline")

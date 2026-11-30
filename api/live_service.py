@@ -141,7 +141,7 @@ class LiveService:
 
             event = scrape_upcoming_event(event_url=None, index=index)
             with self._connection() as connection:
-                rows = predict_event(event, connection)
+                rows = predict_event(event, connection, hybrid=config.USE_HYBRID)
                 # Same behaviour as the CLI: every card prediction is logged to the
                 # ledger so it can be scored once the fights happen.
                 logged, _newly_scored, _summary = update_ledger(connection, event, rows)
@@ -196,7 +196,7 @@ class LiveService:
                 ],
             }
             # Hypothetical matchups are NOT written to the ledger.
-            rows = predict_event(event, connection)
+            rows = predict_event(event, connection, hybrid=config.USE_HYBRID)
         if not rows:
             raise NotFound("Could not build a prediction for this matchup")
         bout = to_bout(rows[0])
@@ -293,6 +293,19 @@ class LiveService:
         )
 
     # ---- Track record ----------------------------------------------------
+
+    def update_results(self, limit: int) -> Ledger:
+        """Same as `predict_card.py --update`: scrape finished cards that have
+        pending picks, ingest the results, score the picks, then return the ledger."""
+        from Models.predict_card import clear_caches, update_ledger_from_ufcstats
+
+        with self._card_lock:  # don't scrape while a card prediction is running
+            update_ledger_from_ufcstats()
+            # New fights are in the database now: drop the cached fight history
+            # and the cached card predictions so the next request uses them.
+            clear_caches()
+            self._card_cache.clear()
+        return self.ledger(limit)
 
     def ledger(self, limit: int) -> Ledger:
         from Models.card_ledger import ledger_summary, score_pending_picks

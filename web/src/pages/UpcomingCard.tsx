@@ -46,7 +46,7 @@ export function UpcomingCard() {
             </label>
           )}
           <button
-            className="btn btn-ghost"
+            className="btn btn-secondary"
             onClick={() => {
               forceRefresh.current = true
               setRefreshKey((k) => k + 1)
@@ -66,14 +66,24 @@ export function UpcomingCard() {
 
       {card.data && !card.loading && (
         <>
-          <div className="summary-strip">
-            <div>
-              <strong>{card.data.bouts.length}</strong> bouts
+          <div className="kpis">
+            <div className="kpi">
+              <span className="kpi-value">{card.data.bouts.length}</span>
+              <span className="kpi-label">Bouts</span>
             </div>
-            <div>
-              <strong>{highConf}</strong> high-confidence picks (66%+)
+            <div className="kpi">
+              <span className="kpi-value">{highConf}</span>
+              <span className="kpi-label">High-confidence picks</span>
             </div>
-            <div className="muted">Generated {new Date(card.data.generated_at).toLocaleString()}</div>
+            <p className="kpi-note">
+              Updated{' '}
+              {new Date(card.data.generated_at).toLocaleString([], {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
+            </p>
           </div>
           <div className="bout-grid">
             {card.data.bouts.map((bout) => (

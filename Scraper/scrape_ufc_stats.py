@@ -4,10 +4,51 @@ from urllib.parse import urljoin
 
 import re
 from bs4 import BeautifulSoup
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
 
 # Change this number to control how many tabs that can open at the same time.
-MAX_CONCURRENT_TABS = 5
+MAX_CONCURRENT_TABS = 3
+
+# UFCStats first serves a JavaScript "Checking your browser..." page and only then
+# loads the real page. Reading the HTML right after goto() returns that placeholder,
+# so wait until an element that only exists on the real page has rendered.
+PAGE_READY_TIMEOUT_MS = 45000
+
+
+def absolutize_links(soup, base_url):
+    """UFCStats switched (around Sept 2026) from full URLs to relative ones
+    ("/fighter-details/..."). The database stores full http://ufcstats.com/...
+    URLs, so rewrite every link to that form before anything reads the page.
+    Without this, fighters would be matched by a different URL and inserted twice.
+    """
+    for attr in ("href", "data-href", "data-link"):
+        for tag in soup.find_all(attrs={attr: True}):
+            value = (tag.get(attr) or "").strip()
+            if value and not value.startswith(("#", "javascript:", "mailto:")):
+                tag[attr] = urljoin(base_url, value).replace("https://", "http://").rstrip("/")
+    return soup
+
+
+def fight_link_from_row(row):
+    """A fight-details URL from an event-page row, whichever markup UFCStats uses."""
+    for attr in ("data-link", "data-href"):  # data-link = old markup, data-href = new
+        value = row.get(attr)
+        if value and "fight-details" in value:
+            return value
+    link = row.find("a", href=lambda h: h and "/fight-details/" in h)
+    return link.get("href") if link else None
+
+
+async def wait_for_real_page(page, selector, url):
+    """Wait for `selector` to appear. Returns False (and logs) if it never does."""
+    try:
+        await page.wait_for_selector(selector, timeout=PAGE_READY_TIMEOUT_MS)
+        return True
+    except PlaywrightTimeoutError:
+        title = await page.title()
+        print(f"  page never finished loading ({title!r}): {url}")
+        return False
 
 
 
@@ -527,8 +568,9 @@ async def scrape_fight_page(context, fight_url):
     page = await context.new_page()
     try:
         await page.goto(fight_url, wait_until="networkidle")
+        await wait_for_real_page(page, "div.b-fight-details__person", fight_url)
         html_content = await page.content()
-        soup = BeautifulSoup(html_content, "html.parser")
+        soup = absolutize_links(BeautifulSoup(html_content, "html.parser"), fight_url)
 
         metadata = extract_fight_metadata(soup)
         metadata["url"] = fight_url
@@ -575,22 +617,23 @@ async def scrape_individual_event(context, href, headline, date_iso,location_tex
         event_page = await context.new_page()
         try:
             await event_page.goto(href, wait_until="networkidle")
+            await wait_for_real_page(event_page, "tr.b-fight-details__table-row", href)
             html = await event_page.content()
-            soup = BeautifulSoup(html, "html.parser")
+            soup = absolutize_links(BeautifulSoup(html, "html.parser"), href)
             page_headline, page_date, page_location = _event_header_from_soup(soup)
             headline = headline or page_headline
             date_iso = date_iso or page_date
             location_text = location_text or page_location
 
             fight_urls = set()
-            rows = soup.find_all(
-                "tr",
-                class_="b-fight-details__table-row b-fight-details__table-row__hover js-fight-details-click",
-            )
-            for row in rows:
-                fight_url = row.get("data-link")
+            # Matches the old markup (data-link, js-fight-details-click) and the
+            # new one (data-href, row-clickable); the header row has no link.
+            for row in soup.select("tr.b-fight-details__table-row"):
+                fight_url = fight_link_from_row(row)
                 if fight_url:
-                    fight_urls.add(urljoin(href, fight_url))
+                    fight_urls.add(fight_url)
+            if not fight_urls:
+                print(f"  no fight links found on {href}")
 
             fights = []
             for fight_url in sorted(fight_urls):
@@ -674,6 +717,14 @@ async def scrape_events_by_urls(event_urls, meta_by_url=None):
         browser = await playwright.chromium.launch(headless=True)
         context = await browser.new_context()
         try:
+            # Pass the browser check once on a listing page; the cookie is then
+            # reused by every event/fight tab opened in this context.
+            warmup = await context.new_page()
+            try:
+                await warmup.goto(COMPLETED_LISTING_URL, wait_until="networkidle")
+                await wait_for_real_page(warmup, "tr.b-statistics__table-row", COMPLETED_LISTING_URL)
+            finally:
+                await warmup.close()
             tasks = [
                 asyncio.create_task(
                     scrape_individual_event(

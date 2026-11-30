@@ -866,3 +866,67 @@ a.fighter-name:hover {
     width: 100%;
   }
 }
+
+/* ── Ledger tables ─────────────────────────────────────────────────────── */
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.panel h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.panel-head .muted {
+  margin: 0.15rem 0 0;
+  font-size: 0.88rem;
+}
+.panel-counts {
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.table-wrap {
+  overflow-x: auto;
+  margin: 0 -0.5rem;
+}
+.table .num {
+  text-align: right;
+}
+.table .nowrap {
+  white-space: nowrap;
+}
+.table .strong {
+  font-weight: 600;
+}
+.cell-sub {
+  font-size: 0.75rem;
+  color: var(--text-3);
+  margin-top: 0.1rem;
+}
+.outcome {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.outcome-hit {
+  color: var(--green);
+}
+.outcome-miss {
+  color: var(--red);
+}
+.outcome-pending,
+.outcome-void {
+  color: var(--text-3);
+  font-weight: 500;
+}
+.empty {
+  margin: 0.5rem 0 0;
+  font-size: 0.92rem;
+}

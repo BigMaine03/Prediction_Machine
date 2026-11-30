@@ -53,6 +53,9 @@ def _call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except NotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except SystemExit as exc:
+        # predict_card.py uses SystemExit for "no bouts" style errors; it must not stop the server.
+        raise HTTPException(status_code=422, detail=str(exc) or "Prediction stopped early")
     except ModuleNotFoundError as exc:
         log.exception("Missing module")
         raise HTTPException(status_code=503, detail=f"Server is missing a module: {exc.name}")
@@ -67,7 +70,7 @@ def _call(fn, *args, **kwargs):
 
 @app.get("/api/health", response_model=Health)
 def health(service: Service = Depends(get_service)):
-    return Health(status="ok", mode=service.mode)
+    return Health(status="ok", mode=service.mode, hybrid=config.USE_HYBRID)
 
 
 @app.get("/api/events/upcoming", response_model=List[EventSummary])
@@ -103,6 +106,12 @@ def search_fighters(
 @app.get("/api/fighters/{fighter_id}", response_model=FighterProfile)
 def fighter_profile(fighter_id: int, service: Service = Depends(get_service)):
     return _call(service.fighter_profile, fighter_id)
+
+
+@app.post("/api/ledger/update", response_model=Ledger)
+def update_ledger_results(limit: int = Query(100, ge=1, le=1000), service: Service = Depends(get_service)):
+    """Fetch results of finished cards from UFCStats and score pending picks. Takes a minute."""
+    return _call(service.update_results, limit)
 
 
 @app.get("/api/ledger", response_model=Ledger)

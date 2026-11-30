@@ -180,6 +180,9 @@ class DemoService:
             recent_fights=fights,
         )
 
+    def update_results(self, limit: int) -> Ledger:
+        return self.ledger(limit)
+
     def ledger(self, limit: int) -> Ledger:
         picks = []
         for n in range(24):

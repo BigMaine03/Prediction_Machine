@@ -10,7 +10,7 @@ export function Fighters() {
         <div>
           <p className="eyebrow">Fighters</p>
           <h1>Find a fighter</h1>
-          <p className="muted">Career stats, physical attributes and recent fights from the database.</p>
+          <p className="lede">Career stats, physical attributes and recent fights from the database.</p>
         </div>
       </section>
       <div className="narrow">

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 class Health(BaseModel):
     status: str
     mode: Literal["live", "demo"]
+    hybrid: bool = False
 
 
 class EventSummary(BaseModel):

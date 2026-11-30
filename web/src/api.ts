@@ -57,4 +57,6 @@ export const api = {
   fighter: (id: number) => request<FighterProfile>(`/api/fighters/${id}`),
 
   ledger: (limit = 100) => request<Ledger>(`/api/ledger?limit=${limit}`),
+
+  updateResults: (limit = 100) => request<Ledger>(`/api/ledger/update?limit=${limit}`, { method: 'POST' }),
 }

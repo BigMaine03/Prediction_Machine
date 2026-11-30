@@ -4,6 +4,7 @@
 export interface Health {
   status: string
   mode: 'live' | 'demo'
+  hybrid: boolean
 }
 
 export interface EventSummary {
