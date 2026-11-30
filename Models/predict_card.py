@@ -12,6 +12,8 @@ Usage
   python Models/predict_card.py --list
   python Models/predict_card.py --fighter-a "Dan Hooker" --fighter-b "Salahdine Parnasse"
   python Models/predict_card.py --ledger
+  python Models/predict_card.py --update
+  python Models/predict_card.py --hybrid
 """
 
 import argparse
@@ -19,6 +21,7 @@ import os
 import sys
 from datetime import date, datetime
 
+import joblib
 import numpy as np
 import pandas as pd
 
@@ -38,12 +41,27 @@ from Features.stat_parse import normalize_weight_class
 from Models.card_ledger import (
     classify_pick,
     ledger_summary,
+    list_pending_events,
     print_ledger,
     score_pending_picks,
     update_ledger,
 )
-from Models.train_baseline import attach_stack_to_page_swap, load_artifact, to_numeric_features
+from Models.hybrid_rules import apply_hybrid_rules
+from Models.style_clusters import attach_style_clusters
+from Models.train_baseline import (
+    ARTIFACT_DIR,
+    attach_stack_to_page_swap,
+    load_artifact,
+    to_numeric_features,
+)
+
+HYBRID_DIR = os.path.join(ARTIFACT_DIR, "hybrid")
 from Scraper.scrape_upcoming import scrape_upcoming_event, scrape_upcoming_listing
+from Scraper.scrape_ufc_stats import (
+    fetch_completed_listing_sync,
+    scrape_events_by_urls_sync,
+)
+from Database.ingest_pipeline import ingest_events
 
 BOOL_FACT_COLS = (
     "is_valid_for_stats",
@@ -283,7 +301,11 @@ def print_card(event, rows):
     if extra:
         print(extra)
     print("As-of the event date (last completed fight is in X; this bout is not).")
-    print("Win sees stacked SLpM/TD/ctrl preds.  No this-fight actuals.  No odds.")
+    hybrid = any(rec.get("hybrid") for rec in rows)
+    if hybrid:
+        print("Hybrid win: stacked SLpM/TD + FIT style clusters + confidence caps.  No odds.")
+    else:
+        print("Win sees stacked SLpM/TD preds.  Control is printed, not a win feature.  No this-fight actuals.  No odds.")
     print("=" * 72)
     for i, rec in enumerate(rows, start=1):
         a_name = rec["fighter_a_name"]
@@ -333,12 +355,19 @@ def print_card(event, rows):
             f"    Ctrl    {_fmt_ctrl(rec['ctrl_a']):>7}   {a_name:22s}   "
             f"{_fmt_ctrl(rec['ctrl_b']):>7}   {b_name}"
         )
+        if rec.get("a_style_name") or rec.get("b_style_name"):
+            print(
+                f"    Style   {str(rec.get('a_style_name') or 'n/a'):<7}   {a_name:22s}   "
+                f"{str(rec.get('b_style_name') or 'n/a'):<7}   {b_name}"
+            )
+        if rec.get("rule_flags"):
+            print("    rules: " + ", ".join(rec["rule_flags"]))
         if notes:
             print("    notes: " + "; ".join(notes))
     print()
 
 
-def predict_event(event, connection):
+def predict_event(event, connection, hybrid=False):
     bouts = event.get("bouts") or []
     if not bouts:
         raise SystemExit("No bouts found on that event page.")
@@ -355,10 +384,23 @@ def predict_event(event, connection):
     dummy = featured[featured["fight_id"].isin(dummy_ids)].copy()
 
     print("Loading saved models ...")
-    win_art = load_artifact("win")
     slpm_art = load_artifact("slpm")
     td_art = load_artifact("td")
     ctrl_art = load_artifact("ctrl")
+    clusterer = None
+    if hybrid:
+        win_path = os.path.join(HYBRID_DIR, "win.joblib")
+        cluster_path = os.path.join(HYBRID_DIR, "style_cluster.joblib")
+        if not os.path.exists(win_path) or not os.path.exists(cluster_path):
+            raise SystemExit(
+                f"Hybrid artifacts missing under {HYBRID_DIR}. "
+                "Run `python Models/train_hybrid.py` first."
+            )
+        win_art = load_artifact("win", directory=HYBRID_DIR)
+        clusterer = joblib.load(cluster_path)
+        print(f"  hybrid win k={getattr(clusterer, 'n_clusters', '?')}  {clusterer.names}")
+    else:
+        win_art = load_artifact("win")
 
     page_recs = []
     swap_recs = []
@@ -405,25 +447,37 @@ def predict_event(event, connection):
     page_df, swap_df = attach_stack_to_page_swap(
         page_df, swap_df, slpm_a, slpm_b, td_a, td_b, ctrl_a, ctrl_b
     )
+    if clusterer is not None:
+        page_df = attach_style_clusters(page_df, clusterer)
+        swap_df = attach_style_clusters(swap_df, clusterer)
     p_page = predict_with_artifact(win_art, page_df)
     p_swap = predict_with_artifact(win_art, swap_df)
 
     out = []
     for i, bout in enumerate(used_bouts):
         p_a = 0.5 * (float(p_page[i]) + (1.0 - float(p_swap[i])))
-        out.append(
-            {
-                **bout,
-                "p_a": p_a,
-                "p_b": 1.0 - p_a,
-                "slpm_a": float(slpm_a[i]),
-                "slpm_b": float(slpm_b[i]),
-                "td_a": max(0.0, float(td_a[i])),
-                "td_b": max(0.0, float(td_b[i])),
-                "ctrl_a": max(0.0, float(ctrl_a[i])),
-                "ctrl_b": max(0.0, float(ctrl_b[i])),
-            }
-        )
+        flags = []
+        if hybrid:
+            p_a, flags = apply_hybrid_rules(p_a, page_df.iloc[i])
+        rec = {
+            **bout,
+            "p_a": p_a,
+            "p_b": 1.0 - p_a,
+            "slpm_a": float(slpm_a[i]),
+            "slpm_b": float(slpm_b[i]),
+            "td_a": max(0.0, float(td_a[i])),
+            "td_b": max(0.0, float(td_b[i])),
+            "ctrl_a": max(0.0, float(ctrl_a[i])),
+            "ctrl_b": max(0.0, float(ctrl_b[i])),
+            "hybrid": bool(hybrid),
+            "rule_flags": flags,
+        }
+        if clusterer is not None:
+            a_id = page_df.iloc[i].get("a_style_cluster")
+            b_id = page_df.iloc[i].get("b_style_cluster")
+            rec["a_style_name"] = clusterer.name_for(a_id)
+            rec["b_style_name"] = clusterer.name_for(b_id)
+        out.append(rec)
     return out
 
 
@@ -446,12 +500,85 @@ def parse_args(argv=None):
         action="store_true",
         help="Score pending picks against the DB and print the ledger, then exit",
     )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help=(
+            "After a card: scrape completed UFCStats pages for pending picks, "
+            "ingest winners, score the ledger, then exit"
+        ),
+    )
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Use Models/artifacts/hybrid win + style clusters + confidence caps",
+    )
     return parser.parse_args(argv)
 
 
-def run(argv=None):
-    args = parse_args(argv)
-    if args.ledger:
+def _print_ledger_from_db(newly_scored=0):
+    connection = get_connection()
+    try:
+        if newly_scored is None:
+            newly_scored = score_pending_picks(connection)
+        summary = ledger_summary(connection)
+    finally:
+        connection.close()
+    print_ledger(summary, newly_scored=newly_scored)
+    return 0
+
+
+def update_ledger_from_ufcstats():
+    """Scrape pending (or matching completed) cards, ingest, then score picks."""
+    connection = get_connection()
+    try:
+        pending = list_pending_events(connection)
+    finally:
+        connection.close()
+
+    if not pending:
+        print("No pending picks. Printing ledger.")
+        return _print_ledger_from_db(newly_scored=0)
+
+    print("Pending cards:")
+    pending_urls = set()
+    pending_dates = set()
+    meta_by_url = {}
+    for item in pending:
+        url = item.get("event_url")
+        when = item.get("event_date")
+        print(
+            f"  {when or 'unknown date'}  {item.get('headline') or '(no headline)'}  "
+            f"({url or 'no event url'})"
+        )
+        if url:
+            pending_urls.add(url)
+            meta_by_url[url] = {
+                "headline": item.get("headline"),
+                "date": when.isoformat() if when else None,
+            }
+        if when:
+            pending_dates.add(when)
+
+    print("Checking UFCStats completed listing ...")
+    try:
+        listing = fetch_completed_listing_sync()
+    except Exception as exc:
+        print(f"  could not load completed listing ({exc}); using pending URLs only")
+        listing = []
+    for event in listing:
+        url = _norm_url(event.get("url"))
+        when = _parse_date(event.get("date")) if event.get("date") else None
+        if url and (url in pending_urls or when in pending_dates):
+            pending_urls.add(url)
+            meta_by_url[url] = {
+                "headline": event.get("headline") or (meta_by_url.get(url) or {}).get("headline"),
+                "date": event.get("date") or (meta_by_url.get(url) or {}).get("date"),
+                "location": event.get("location"),
+            }
+
+    if not pending_urls:
+        print("Pending picks have no event URLs to scrape. Scoring against the DB only.")
         connection = get_connection()
         try:
             newly_scored = score_pending_picks(connection)
@@ -460,6 +587,38 @@ def run(argv=None):
             connection.close()
         print_ledger(summary, newly_scored=newly_scored)
         return 0
+
+    print(f"Scraping {len(pending_urls)} completed event page(s) ...")
+    event_results = scrape_events_by_urls_sync(sorted(pending_urls), meta_by_url=meta_by_url)
+    if not isinstance(event_results, dict) or not event_results:
+        print("Scraper returned no events. Scoring against the DB only.")
+        return _print_ledger_from_db(newly_scored=None)
+
+    n_fights = sum(len(payload.get("fights") or []) for payload in event_results.values())
+    print(f"  {len(event_results)} event(s), {n_fights} fight page(s)")
+    print("Ingesting into the database ...")
+    counters = ingest_events(event_results)
+    print(
+        f"  events={counters.get('events', 0)}  fights={counters.get('fights', 0)}  "
+        f"fighters={counters.get('fighters', 0)}"
+    )
+    print("Scoring pending picks ...")
+    connection = get_connection()
+    try:
+        newly_scored = score_pending_picks(connection)
+        summary = ledger_summary(connection)
+    finally:
+        connection.close()
+    print_ledger(summary, newly_scored=newly_scored)
+    return 0
+
+
+def run(argv=None):
+    args = parse_args(argv)
+    if args.update:
+        return update_ledger_from_ufcstats()
+    if args.ledger:
+        return _print_ledger_from_db(newly_scored=None)
     if args.list:
         listing = scrape_upcoming_listing()
         print("Upcoming UFCStats events:")
@@ -502,7 +661,7 @@ def run(argv=None):
 
     connection = get_connection()
     try:
-        rows = predict_event(event, connection)
+        rows = predict_event(event, connection, hybrid=args.hybrid)
         logged, newly_scored, summary = update_ledger(connection, event, rows)
     finally:
         connection.close()

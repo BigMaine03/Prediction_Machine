@@ -1,0 +1,87 @@
+import { useRef, useState } from 'react'
+import { api } from '../api'
+import { BoutCard } from '../components/BoutCard'
+import { ErrorBox, Loading } from '../components/Status'
+import { useApi } from '../hooks/useApi'
+
+export function UpcomingCard() {
+  const events = useApi(() => api.upcomingEvents(), [])
+  const [index, setIndex] = useState(0)
+  const [refreshKey, setRefreshKey] = useState(0)
+  // Set only when the Refresh button is clicked, so switching events still uses the API's cache.
+  const forceRefresh = useRef(false)
+  const card = useApi(() => {
+    const refresh = forceRefresh.current
+    forceRefresh.current = false
+    return api.cardPredictions(index, refresh)
+  }, [index, refreshKey])
+
+  const highConf = card.data?.bouts.filter((b) => b.is_high_conf).length ?? 0
+
+  return (
+    <>
+      <section className="page-head">
+        <div>
+          <p className="eyebrow">Upcoming card</p>
+          <h1>{card.data?.event.headline ?? 'Next UFC event'}</h1>
+          {card.data && (
+            <p className="muted">
+              {[card.data.event.date, card.data.event.location].filter(Boolean).join(' · ')}
+            </p>
+          )}
+        </div>
+
+        <div className="controls">
+          {events.data && events.data.length > 1 && (
+            <label className="select-wrap">
+              <span className="sr-only">Choose event</span>
+              <select className="input" value={index} onChange={(e) => setIndex(Number(e.target.value))}>
+                {events.data.map((ev) => (
+                  <option key={ev.index} value={ev.index}>
+                    {ev.date ? `${ev.date} · ` : ''}
+                    {ev.headline}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            className="btn btn-ghost"
+            onClick={() => {
+              forceRefresh.current = true
+              setRefreshKey((k) => k + 1)
+            }}
+            disabled={card.loading}
+            title="Re-scrape the card and re-run the models"
+          >
+            Refresh
+          </button>
+        </div>
+      </section>
+
+      {card.loading && (
+        <Loading message="Running the models on every bout. The first load can take up to a minute." />
+      )}
+      {card.error && <ErrorBox message={card.error} onRetry={card.reload} />}
+
+      {card.data && !card.loading && (
+        <>
+          <div className="summary-strip">
+            <div>
+              <strong>{card.data.bouts.length}</strong> bouts
+            </div>
+            <div>
+              <strong>{highConf}</strong> high-confidence picks (66%+)
+            </div>
+            <div className="muted">Generated {new Date(card.data.generated_at).toLocaleString()}</div>
+          </div>
+          <div className="bout-grid">
+            {card.data.bouts.map((bout) => (
+              <BoutCard key={`${bout.fighter_a_name}-${bout.fighter_b_name}`} bout={bout} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  )
+}

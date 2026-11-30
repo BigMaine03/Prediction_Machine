@@ -212,8 +212,10 @@ MATCHUP_PRODUCTS = [
     ),
 ]
 
-# Win / SLpM keep the pre-732 recipe. TD and control use the full set
-# (matchup products, first-time-in-class, style entropy, TD funnel).
+# Win / SLpM keep the pre-732 recipe, minus last-3 / last-5 windows.
+# Those windows are near-copies of career (career vs last-5 SLpM r≈0.95) and
+# the leave-one-family ablation did not earn them on VAL logloss.
+# TD and control still use the full set (matchup products, class, entropy, funnel).
 WIN_RECIPE_EXCLUDE_SUBSTRINGS = (
     "prod_",
     "first_time_in_class",
@@ -228,8 +230,40 @@ WIN_RECIPE_EXCLUDE_SUBSTRINGS = (
 )
 
 
+def feature_stem(name):
+    """Strip a_ / b_ / diff_ so family checks match both corners and diffs."""
+    for prefix in ("a_", "b_", "diff_"):
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return name
+
+
+def is_last3_window(name):
+    stem = feature_stem(name)
+    return (
+        stem.startswith("last3_")
+        or stem.startswith("last_3_")
+        or "trend_last3_vs" in stem
+        or stem == "used_career_fallback_last3"
+    )
+
+
+def is_last5_window(name):
+    stem = feature_stem(name)
+    return (
+        stem.startswith("last5_")
+        or stem.startswith("last_5_")
+        or "trend_last5_vs" in stem
+        or stem == "used_career_fallback_last5"
+    )
+
+
 def col_in_win_recipe(name):
-    return not any(token in name for token in WIN_RECIPE_EXCLUDE_SUBSTRINGS)
+    if any(token in name for token in WIN_RECIPE_EXCLUDE_SUBSTRINGS):
+        return False
+    if is_last3_window(name) or is_last5_window(name):
+        return False
+    return True
 
 
 def add_matchup_products(frame, a="a", b="b"):

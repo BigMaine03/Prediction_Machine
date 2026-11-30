@@ -1,0 +1,9 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+# Already used by the pipeline/models; listed so the API runs in a fresh environment.
+psycopg2-binary
+pandas
+numpy
+scikit-learn
+xgboost
+joblib

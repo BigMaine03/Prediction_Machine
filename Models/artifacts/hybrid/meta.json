@@ -1,0 +1,64 @@
+{
+  "saved_at": "2026-10-29T14:13:44",
+  "fit_start": "2015-01-01",
+  "val_start": "2024-01-01",
+  "test_start": "2025-01-01",
+  "models": {
+    "win": {
+      "path": "win.joblib",
+      "n_features": 328,
+      "metrics": {
+        "trees": 124,
+        "n_val": 513,
+        "val_logloss": 0.6438616556905167,
+        "val_acc": 0.6179337231968811,
+        "n_test": 846,
+        "logloss": 0.6589751477676926,
+        "acc": 0.6111111111111112,
+        "brier": 0.23331078589724524,
+        "n_features": 328,
+        "k": 8,
+        "rules_val_logloss": 0.6479269184575627,
+        "rules_val_acc": 0.6179337231968811,
+        "rules_test_logloss": 0.6615311504516419,
+        "rules_test_acc": 0.6111111111111112
+      }
+    }
+  },
+  "hybrid": true,
+  "k": 8,
+  "cluster_names": [
+    "power_striker",
+    "mixed",
+    "wrestler",
+    "striker",
+    "submission",
+    "mixed_2",
+    "wrestler_2",
+    "power_striker_2"
+  ],
+  "style_stems": [
+    "career_sig_str_landed_pm_avg",
+    "career_td_attempted_pm_avg",
+    "career_td_defense_avg",
+    "career_ctrl_seconds_pm_avg",
+    "career_distance_pct_avg",
+    "career_ground_pct_avg",
+    "career_ko_rate",
+    "career_sub_rate",
+    "career_strike_defense_avg",
+    "career_pace_avg"
+  ],
+  "rules_enabled": true,
+  "win_recipe": "production win recipe + FIT-only KMeans style clusters (k=8) + deterministic confidence caps",
+  "stack_features": [
+    "stack_a_slpm",
+    "stack_b_slpm",
+    "stack_diff_slpm",
+    "stack_a_td",
+    "stack_b_td",
+    "stack_diff_td"
+  ],
+  "baseline_val_logloss": 0.6529684484034022,
+  "baseline_test_acc": 0.6300236406619385
+}

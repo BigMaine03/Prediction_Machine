@@ -125,6 +125,10 @@ Also includes `a_ape_index` / `b_ape_index` / `diff_ape_index`.
 
 **Train on `fight_model_train`.** Time-split on `event_date`. Both orientations of the same fight share a date; that is intentional (symmetry), not leakage of the future.
 
+### Style clusters (hybrid win add-on)
+
+`Models/style_clusters.py` fits KMeans on FIT as-of-T **career** stems only (`STYLE_STEMS`: SLpM, TD attempts/defense, control, distance/ground mix, KO/sub rate, strike defense, pace). Each FIT page fight contributes two fighter vectors. VAL/TEST/cards get frozen centroid distances (`a_style_d0…`, `b_style_cluster`, `style_same_cluster`). This-fight actuals are never clustered. Train with `python Models/train_hybrid.py`; freeze `k` on VAL.
+
 ---
 
 ## Finish mix + adaptability entropy (item 4)

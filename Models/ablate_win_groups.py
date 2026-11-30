@@ -2,9 +2,9 @@
 
 Does not overwrite Models/artifacts/*.joblib.
 
-Same era split and XGBoost settings as train_baseline.py. Stacked SLpM/TD/ctrl
+Same era split and XGBoost settings as train_baseline.py. Stacked SLpM/TD
 are built once (walk-forward OOF on FIT; saved stat models on VAL/TEST), then
-each recipe only retrains win.
+each recipe only retrains win. Control is not stacked.
 
 VAL is used for early stopping, so VAL metrics are slightly optimistic.
 Use VAL to rank families; TEST is the exam. Do not pick a recipe on TEST
@@ -42,6 +42,7 @@ from Models.train_baseline import (
     walk_forward_oof_preds,
     _best_trees,
 )
+from Features.feature_columns import is_last3_window, is_last5_window
 from Database.db import get_connection
 
 REPORT_PATH = os.path.join(ARTIFACT_DIR, "ablate_win_groups.csv")
@@ -63,21 +64,11 @@ def _stem(col):
 
 
 def is_last3(col):
-    stem = _stem(col)
-    return (
-        stem.startswith("last3_")
-        or stem.startswith("last_3_")
-        or "trend_last3_vs" in stem
-    )
+    return is_last3_window(col)
 
 
 def is_last5(col):
-    stem = _stem(col)
-    return (
-        stem.startswith("last5_")
-        or stem.startswith("last_5_")
-        or "trend_last5_vs" in stem
-    )
+    return is_last5_window(col)
 
 
 def is_momentum(col):
@@ -215,21 +206,18 @@ def print_table(rows):
 
 
 def build_stacked_frames(fit, val, test, win_cols, grappling_cols):
-    print("Loading saved SLpM / TD / ctrl models ...")
+    print("Loading saved SLpM / TD models ...")
     slpm = load_artifact("slpm")
     td = load_artifact("td")
-    ctrl = load_artifact("ctrl")
-    print("Walk-forward OOF stacks on FIT (same as train_baseline) ...")
+    print("Walk-forward OOF stacks on FIT (same as train_baseline: SLpM + TD) ...")
     oof_slpm = walk_forward_oof_preds(fit, win_cols, "y_a_sig_str_landed_pm", "SLpM")
     oof_td = walk_forward_oof_preds(fit, grappling_cols, "y_a_td_landed", "TD")
-    oof_ctrl = walk_forward_oof_preds(fit, grappling_cols, "y_a_ctrl_seconds", "ctrl")
-    fit_s = apply_stack_columns(fit, {"slpm": oof_slpm, "td": oof_td, "ctrl": oof_ctrl})
+    fit_s = apply_stack_columns(fit, {"slpm": oof_slpm, "td": oof_td})
     val_s = apply_stack_columns(
         val,
         {
             "slpm": production_stat_preds(slpm, val),
             "td": production_stat_preds(td, val),
-            "ctrl": production_stat_preds(ctrl, val),
         },
     )
     test_s = apply_stack_columns(
@@ -237,7 +225,6 @@ def build_stacked_frames(fit, val, test, win_cols, grappling_cols):
         {
             "slpm": production_stat_preds(slpm, test),
             "td": production_stat_preds(td, test),
-            "ctrl": production_stat_preds(ctrl, test),
         },
     )
     return fit_s, val_s, test_s

@@ -8,12 +8,16 @@ Era (edit the three dates below to change it)
 
 Pre-2015 fights are dropped (different sport / thinner roster).
 
-Win and SLpM use the pre-732 column recipe (no matchup products / class /
-entropy / TD-funnel). TD landed and control time use the full column set.
+Win and SLpM use the pre-grappling column recipe (no matchup products / class /
+entropy / TD-funnel / last-3 / last-5). Last-N windows are near-copies of
+career averages; they stay in the table for inspection and for the TD/ctrl
+models. TD landed and control time use the full column set.
 
-Win is a second-stage model: it sees out-of-fold predicted SLpM / TD / ctrl
-for both corners (walk-forward on FIT, production stat models on VAL/TEST).
-This-fight actual stats are never used as win features.
+Win is a second-stage model: it sees out-of-fold predicted SLpM and TD for
+both corners (walk-forward on FIT, production stat models on VAL/TEST).
+Control is still trained and printed on cards, but is not stacked into win
+(TEST MAE no better than career average). This-fight actual stats are never
+used as win features.
 
 Rows are downweighted if either fighter is a debut or has < 5 UFC fights.
 A second win model is also fit on "veteran" fights only (both ≥ 5 fights).
@@ -51,16 +55,12 @@ OOF_MIN_INNER_VAL = 50
 OOF_FIXED_TREES = 150
 
 # Slot-A stat predictions plus the swapped row's slot-A (which is B).
+# Control is predicted for the card, not fed to win.
+STACK_STAT_NAMES = ("slpm", "td")
 STACK_FEATURE_COLS = [
-    "stack_a_slpm",
-    "stack_b_slpm",
-    "stack_diff_slpm",
-    "stack_a_td",
-    "stack_b_td",
-    "stack_diff_td",
-    "stack_a_ctrl",
-    "stack_b_ctrl",
-    "stack_diff_ctrl",
+    f"stack_{side}_{name}"
+    for name in STACK_STAT_NAMES
+    for side in ("a", "b", "diff")
 ]
 
 NON_FEATURE_EXACT = {
@@ -288,9 +288,11 @@ def paired_stack_columns(frame, pred_a, name):
 
 
 def apply_stack_columns(frame, pred_map):
-    """pred_map: {name: ndarray aligned to frame} for slpm / td / ctrl."""
+    """pred_map: {name: ndarray aligned to frame} for stacked stats (slpm, td, …)."""
     out = frame.copy()
-    pieces = [paired_stack_columns(out, pred_map[name], name) for name in ("slpm", "td", "ctrl")]
+    if not pred_map:
+        return out
+    pieces = [paired_stack_columns(out, pred, name) for name, pred in pred_map.items()]
     stacked = pd.concat(pieces, axis=1)
     for col in stacked.columns:
         out[col] = stacked[col]
@@ -442,7 +444,18 @@ def evaluate_win(fit, val, test, x_cols):
     model_logloss = log_loss(y_page, np.clip(p_model, 1e-6, 1 - 1e-6))
     model_acc = accuracy_score(y_page, pred_hat)
 
+    val_page = page_only(val_w)
+    x_val_page, _ = to_numeric_features(val_page, x_cols, cat_maps=cat_maps)
+    p_val = np.clip(model.predict_proba(x_val_page)[:, 1], 1e-6, 1 - 1e-6)
+    y_val_page = val_page[y_col].astype(int)
+    val_logloss = log_loss(y_val_page, p_val)
+    val_acc = accuracy_score(y_val_page, (p_val >= 0.5).astype(int))
+
     print(f"  Trees used (early stopping on 2024 val): {trees}")
+    print(
+        f"  VAL page (optimistic; used to stop trees): {len(y_val_page)} fights  "
+        f"logloss={val_logloss:.4f}  acc={val_acc:.4f}"
+    )
     print(f"  Test fights (page orientation): {len(y_page)}")
     print(f"  Baseline coin flip        logloss={log_loss(y_page, p_half):.4f}")
     print(
@@ -457,6 +470,9 @@ def evaluate_win(fit, val, test, x_cols):
 
     metrics = {
         "trees": trees,
+        "n_val": int(len(y_val_page)),
+        "val_logloss": float(val_logloss),
+        "val_acc": float(val_acc),
         "n_test": int(len(y_page)),
         "logloss": float(model_logloss),
         "acc": float(model_acc),
@@ -565,8 +581,9 @@ def evaluate_regressor(fit, val, test, x_cols, y_col, baseline_col, title):
     }
 
 
-def save_artifacts(bundles, extra_meta=None):
-    os.makedirs(ARTIFACT_DIR, exist_ok=True)
+def save_artifacts(bundles, extra_meta=None, directory=None):
+    directory = directory or ARTIFACT_DIR
+    os.makedirs(directory, exist_ok=True)
     meta = {
         "saved_at": datetime.now().isoformat(timespec="seconds"),
         "fit_start": FIT_START.isoformat(),
@@ -577,7 +594,7 @@ def save_artifacts(bundles, extra_meta=None):
     if extra_meta:
         meta.update(extra_meta)
     for name, bundle in bundles.items():
-        path = os.path.join(ARTIFACT_DIR, f"{name}.joblib")
+        path = os.path.join(directory, f"{name}.joblib")
         joblib.dump(
             {
                 "name": name,
@@ -594,15 +611,16 @@ def save_artifacts(bundles, extra_meta=None):
             "metrics": bundle["metrics"],
         }
         print(f"  saved {path}")
-    meta_path = os.path.join(ARTIFACT_DIR, "meta.json")
+    meta_path = os.path.join(directory, "meta.json")
     with open(meta_path, "w", encoding="utf-8") as handle:
         json.dump(meta, handle, indent=2, default=str)
     print(f"  saved {meta_path}")
     return meta_path
 
 
-def load_artifact(name):
-    path = os.path.join(ARTIFACT_DIR, f"{name}.joblib")
+def load_artifact(name, directory=None):
+    directory = directory or ARTIFACT_DIR
+    path = os.path.join(directory, f"{name}.joblib")
     if not os.path.exists(path):
         raise FileNotFoundError(
             f"Missing {path}. Run `python Models/train_baseline.py` first."
@@ -623,10 +641,10 @@ def run():
     grappling_cols = feature_columns(df, recipe="all")
     fit, val, test = time_slices(df)
     print_era(df, fit, val, test)
-    print(f"Win / SLpM recipe:     {len(win_cols)} columns  (pre-grappling)")
+    print(f"Win / SLpM recipe:     {len(win_cols)} columns  (pre-grappling, no last-3/last-5)")
     print(
         f"TD / control recipe:   {len(grappling_cols)} columns  "
-        f"(+{len(grappling_cols) - len(win_cols)} products/class/entropy/funnel)"
+        f"(+{len(grappling_cols) - len(win_cols)} products/class/entropy/funnel/last-N)"
     )
     print(
         "Sample weights: debut=0.35, either side < 5 UFC fights=0.55, otherwise=1.0"
@@ -656,19 +674,17 @@ def run():
     )
 
     print("----- Stack fight-shape preds into win -----")
-    print("FIT uses walk-forward OOF (a 2019 fight is not in its own SLpM/TD/ctrl model).")
+    print("FIT uses walk-forward OOF (a 2019 fight is not in its own SLpM/TD model).")
     print("VAL/TEST use the production stat models (trained on FIT, stopped on 2024).")
-    print("This-fight actual SLpM/TD/ctrl are never win features.")
+    print("This-fight actual SLpM/TD are never win features. Control is not stacked.")
     oof_slpm = walk_forward_oof_preds(fit, win_cols, "y_a_sig_str_landed_pm", "SLpM")
     oof_td = walk_forward_oof_preds(fit, grappling_cols, "y_a_td_landed", "TD")
-    oof_ctrl = walk_forward_oof_preds(fit, grappling_cols, "y_a_ctrl_seconds", "ctrl")
-    fit_s = apply_stack_columns(fit, {"slpm": oof_slpm, "td": oof_td, "ctrl": oof_ctrl})
+    fit_s = apply_stack_columns(fit, {"slpm": oof_slpm, "td": oof_td})
     val_s = apply_stack_columns(
         val,
         {
             "slpm": production_stat_preds(slpm_bundle, val),
             "td": production_stat_preds(td_bundle, val),
-            "ctrl": production_stat_preds(ctrl_bundle, val),
         },
     )
     test_s = apply_stack_columns(
@@ -676,13 +692,12 @@ def run():
         {
             "slpm": production_stat_preds(slpm_bundle, test),
             "td": production_stat_preds(td_bundle, test),
-            "ctrl": production_stat_preds(ctrl_bundle, test),
         },
     )
     win_cols_stacked = list(win_cols) + [col for col in STACK_FEATURE_COLS if col not in win_cols]
     print(
         f"Win features: {len(win_cols)} pre-grappling + {len(STACK_FEATURE_COLS)} stacked "
-        f"SLpM/TD/ctrl = {len(win_cols_stacked)}"
+        f"SLpM/TD = {len(win_cols_stacked)}"
     )
     print()
     win_bundle = evaluate_win(fit_s, val_s, test_s, win_cols_stacked)
@@ -699,8 +714,9 @@ def run():
             "win_n_features": len(win_cols_stacked),
             "grappling_n_features": len(grappling_cols),
             "win_recipe": (
-                "pre-grappling columns plus OOF stacked SLpM/TD/ctrl "
-                "(stack_a/b/diff for each); no this-fight actual stats"
+                "pre-grappling columns, no last-3/last-5 windows, plus OOF "
+                "stacked SLpM/TD (stack_a/b/diff); control predicted but not "
+                "stacked; no this-fight actual stats"
             ),
             "grappling_recipe": "all fight_model_train columns except ids/labels",
             "stack_features": list(STACK_FEATURE_COLS),

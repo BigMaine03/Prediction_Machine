@@ -1,5 +1,3 @@
-print("Script started")
-
 """Coordinate the end-to-end ingestion flow for scraper event payloads.
 
 This module intentionally stays at a high level. It does not contain any SQL,

@@ -268,6 +268,30 @@ def _match_fight(pick, fights):
     return None
 
 
+def list_pending_events(connection):
+    """Distinct pending cards (event URL / date / headline) still waiting on results."""
+    create_card_pick_tables(connection)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT DISTINCT event_url, event_date, event_headline
+            FROM card_picks
+            WHERE scored_at IS NULL
+            ORDER BY event_date NULLS LAST, event_url
+            """
+        )
+        rows = []
+        for url, event_date, headline in cursor.fetchall():
+            rows.append(
+                {
+                    "event_url": _norm_url(url),
+                    "event_date": _as_date(event_date),
+                    "headline": headline,
+                }
+            )
+        return rows
+
+
 def score_pending_picks(connection):
     create_card_pick_tables(connection)
     with connection.cursor() as cursor:
