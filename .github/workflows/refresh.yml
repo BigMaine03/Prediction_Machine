@@ -23,15 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.9" # same Python line the models were trained on
-          cache: pip
-          cache-dependency-path: requirements-api.txt
+      # GitHub's Ubuntu 26.04 runners no longer offer Python 3.9 through setup-python,
+      # but the saved models need it (scikit-learn 1.0.2). uv installs any Python version.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Create a Python 3.9 environment
+        run: |
+          uv venv --python 3.9 .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: |
-          pip install -r requirements-api.txt
+          uv pip install -r requirements-api.txt
+          python --version
           python -m playwright install --with-deps chromium
 
       - name: Refresh predictions and results
